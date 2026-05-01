@@ -1,0 +1,303 @@
+# -*- coding: utf-8 -*-
+
+import numpy as np
+import matplotlib.pyplot as plt
+from matplotlib.colors import LinearSegmentedColormap, Normalize
+from matplotlib.patches import Patch
+from matplotlib.ticker import AutoMinorLocator
+import pandas as pd
+import tkinter as tk
+from tkinter import ttk, messagebox, filedialog
+
+
+# =========================
+# MAIN FUNCTION
+# =========================
+def generate_plot():
+    try:
+        solubility = float(entry_solubility.get())
+        resolution = int(entry_resolution.get())
+
+        flow_min = float(entry_flow_min.get())
+        flow_max = float(entry_flow_max.get())
+        flows = np.linspace(flow_min, flow_max, resolution)
+
+        font_size = int(entry_font_size.get())
+        plt.rcParams["font.family"] = "Arial"
+        plt.rcParams["font.size"] = font_size
+
+        clearance = float(entry_clearance.get())
+
+        plasma = np.linspace(float(entry_plasma_min.get()),
+                             float(entry_plasma_max.get()), resolution)
+
+        X, Y = np.meshgrid(flows, plasma)
+
+        urine_conc = ((clearance * 1000) / 60) * Y / X
+        Z = urine_conc / solubility
+
+        xlabel = "Urine Flow Rate (mL/min)"
+        mode = view_mode_var.get()
+
+        # =========================
+        # AXIS HANDLING
+        # =========================
+        if mode == "Plasma Concentration":
+            ylabel = "Plasma Concentration (mg/L)"
+            Y_plot = Y
+        else:
+            factor_bolus = float(entry_factor_bolus.get())
+            factor_infusion = float(entry_factor_infusion.get())
+
+            ylabel = "Bolus Dose (mg)"
+            Y_plot = Y / factor_bolus
+
+        # =========================
+        # SAVE
+        # =========================
+        file_path = filedialog.asksaveasfilename(
+            defaultextension=f".{format_var.get()}",
+            filetypes=[("Image files", "*.png *.pdf *.tiff")]
+        )
+        if not file_path:
+            return
+
+        pd.DataFrame({
+            xlabel: X.flatten(),
+            ylabel: Y_plot.flatten(),
+            "Supersaturation": Z.flatten()
+        }).to_csv(file_path.replace(f".{format_var.get()}", ".csv"), index=False)
+
+        # =========================
+        # PLOT
+        # =========================
+        cmap = LinearSegmentedColormap.from_list(
+            "smooth_map",
+            ["#4EC07F", "#FF781C", "#F92A16"]
+        )
+        norm = Normalize(vmin=0, vmax=2)
+
+        fig, ax = plt.subplots(figsize=(8, 5))
+
+        ax.pcolormesh(X, Y_plot, Z, cmap=cmap, norm=norm, shading='auto')
+
+        cs = ax.contour(
+            X, Y_plot, Z,
+            levels=[0.5, 1, 2, 3, 4],
+            colors='black',
+            linewidths=1
+        )
+
+        ax.clabel(cs, inline=True, fontsize=font_size - 2)
+
+        ax.set_xlabel(xlabel, fontsize=font_size + 1)
+        ax.set_ylabel(ylabel, fontsize=font_size + 1)
+
+        # =========================
+        # SECONDARY AXIS
+        # =========================
+        if mode != "Plasma Concentration":
+
+            def dose_to_rate(d):
+                plasma_val = d * factor_bolus
+                return plasma_val / factor_infusion
+
+            def rate_to_dose(r):
+                plasma_val = r * factor_infusion
+                return plasma_val / factor_bolus
+
+            secax = ax.secondary_yaxis(
+                'right',
+                functions=(dose_to_rate, rate_to_dose)
+            )
+            secax.set_ylabel("Infusion Rate (mg/min)", fontsize=font_size)
+            secax.yaxis.set_minor_locator(AutoMinorLocator())
+
+        if title_var.get():
+            ax.set_title(f"Supersaturation ({mode})", fontsize=font_size + 2)
+
+        # =========================
+        # LEGENDS (FIXED)
+        # =========================
+        legend_elements = [
+            Patch(facecolor="#4EC07F", edgecolor='black', linewidth=2, label="< 0.5"),
+            Patch(facecolor="#FF781C", edgecolor='black', linewidth=2, label="0.5 – 1"),
+            Patch(facecolor="#F92A16", edgecolor='black', linewidth=2, label="> 1"),
+        ]
+
+        legend_mode = legend_mode_var.get()
+
+        legend_overlay = None
+        legend_right = None
+
+        # -------------------------
+        # Overlay legend (solid white, compact)
+        # -------------------------
+        if legend_mode in ["Overlay", "Both"]:
+            legend_overlay = ax.legend(
+                handles=legend_elements,
+                loc='lower right',
+                frameon=True,
+                fontsize=font_size,
+                borderpad=0.3,
+                labelspacing=0.25,
+                handlelength=1.0,
+                handleheight=0.7
+            )
+
+            frame = legend_overlay.get_frame()
+            frame.set_facecolor('white')
+            frame.set_edgecolor('black')
+            frame.set_linewidth(2.0)
+            frame.set_alpha(1)
+
+        # -------------------------
+        # Right legend (layout keeper)
+        # -------------------------
+        if legend_mode in ["Right", "Both"]:
+            legend_right = ax.legend(
+                handles=legend_elements,
+                loc='center left',
+                bbox_to_anchor=(1.02, 0.5),
+                frameon=True,
+                fontsize=font_size * 0.9,
+                borderpad=0.3,
+                labelspacing=0.25,
+                handlelength=1.0,
+                handleheight=0.7
+            )
+
+            frame = legend_right.get_frame()
+
+            if legend_mode == "Both":
+                # invisible but preserves layout - avoids stretching plot
+                frame.set_alpha(0)
+                frame.set_linewidth(0)
+
+                for text in legend_right.get_texts():
+                    text.set_alpha(0)
+
+                for patch in legend_right.get_patches():
+                    patch.set_alpha(0)
+
+            else:
+                frame.set_facecolor('white')
+                frame.set_edgecolor('black')
+                frame.set_linewidth(2.0)
+                frame.set_alpha(1)
+
+        # keep overlay above invisible right legend
+        if legend_mode == "Both" and legend_overlay is not None:
+            ax.add_artist(legend_overlay)
+
+        # =========================
+        # LAYOUT
+        # =========================
+        if legend_mode in ["Right", "Both"]:
+            plt.tight_layout(rect=[0, 0, 0.85, 1])
+        else:
+            plt.tight_layout()
+
+        ax.xaxis.set_minor_locator(AutoMinorLocator())
+        ax.yaxis.set_minor_locator(AutoMinorLocator())
+
+        plt.savefig(file_path, dpi=300)
+        plt.show()
+
+    except Exception as e:
+        messagebox.showerror("Error", str(e))
+
+
+# =========================
+# GUI SETUP
+# =========================
+root = tk.Tk()
+root.title("Supersaturation Heatmap Tool")
+root.geometry("500x950")
+
+main = ttk.Frame(root, padding=15)
+main.pack(fill="both", expand=True)
+
+
+def add_row(parent, label, unit):
+    frame = ttk.Frame(parent)
+    frame.pack(fill="x", pady=4)
+
+    ttk.Label(frame, text=label, width=22).pack(side="left")
+
+    entry = ttk.Entry(frame)
+    entry.pack(side="left", fill="x", expand=True)
+    entry.insert(0, "0")
+
+    ttk.Label(frame, text=unit).pack(side="left", padx=5)
+
+    return entry
+
+
+# Drug
+drug_frame = ttk.LabelFrame(main, text="Drug Properties", padding=10)
+drug_frame.pack(fill="x", pady=5)
+
+entry_solubility = add_row(drug_frame, "Solubility", "mg/L")
+entry_clearance = add_row(drug_frame, "Renal Clearance", "L/hr")
+
+# Plasma
+plasma_frame = ttk.LabelFrame(main, text="Plasma Range", padding=10)
+plasma_frame.pack(fill="x", pady=5)
+
+entry_plasma_min = add_row(plasma_frame, "Min", "mg/L")
+entry_plasma_max = add_row(plasma_frame, "Max", "mg/L")
+
+# Mode
+view_mode_var = tk.StringVar(value="Plasma Concentration")
+ttk.Combobox(main, textvariable=view_mode_var,
+             values=["Plasma Concentration", "Bolus dose and Infusion rate"],
+             state="readonly").pack(pady=5)
+
+# Factors
+factor_frame = ttk.LabelFrame(main, text="Conversion Factors", padding=10)
+factor_frame.pack(fill="x", pady=5)
+
+entry_factor_bolus = add_row(factor_frame, "Bolus Factor", "")
+entry_factor_infusion = add_row(factor_frame, "Infusion Factor", "")
+
+# Flow
+flow_frame = ttk.LabelFrame(main, text="Urine Flow Range", padding=10)
+flow_frame.pack(fill="x", pady=5)
+
+entry_flow_min = add_row(flow_frame, "Min", "mL/min")
+entry_flow_max = add_row(flow_frame, "Max", "mL/min")
+
+# Resolution
+res_frame = ttk.LabelFrame(main, text="Resolution", padding=10)
+res_frame.pack(fill="x", pady=5)
+
+entry_resolution = ttk.Entry(res_frame)
+entry_resolution.insert(0, "100")
+entry_resolution.pack()
+
+# Font
+font_frame = ttk.LabelFrame(main, text="Font Settings", padding=10)
+font_frame.pack(fill="x", pady=5)
+
+entry_font_size = add_row(font_frame, "Font Size", "")
+entry_font_size.delete(0, tk.END)
+entry_font_size.insert(0, "11")
+
+# Title
+title_var = tk.BooleanVar(value=True)
+ttk.Checkbutton(main, text="Show Title", variable=title_var).pack()
+
+# Legend
+legend_mode_var = tk.StringVar(value="Right")
+ttk.Label(main, text="Legend Mode").pack()
+ttk.Combobox(main, textvariable=legend_mode_var,
+             values=["Right", "Overlay", "Both"],
+             state="readonly").pack()
+
+# Format
+format_var = tk.StringVar(value="png")
+
+ttk.Button(main, text="Generate", command=generate_plot).pack(pady=10)
+
+root.mainloop()
